@@ -1,0 +1,79 @@
+From 85e012fd213559e22c6e5856c65aa8fcb0698d6a Mon Sep 17 00:00:00 2001
+From: Rokori <dev@rokori.invalid>
+Date: Mon, 16 Nov 2026 19:33:03 +1300
+Subject: [PATCH 09/10] Flags: take the .zst document as it came when it isn't
+ zstd
+
+clientsettingscdn.rokori.com sends settings-compressed/application/GoogleAndroidApp.zst with
+Content-Encoding: zstd, and Cloudflare in front of it unpacks it for a client that has no zstd
+in Accept-Encoding. ureq doesn't ask for zstd, so get_bytes got 1,360,349 bytes of plain JSON
+and zstd::decode_all failed with "Unknown frame descriptor" (Rokori Linux player report,
+2026-11-16). unpack() decodes only a body that starts with the zstd magic, so the same
+document now reads either way. Three tests: a zstd frame, plain JSON, a broken frame.
+---
+ crates/cordial-runtime/src/client_settings.rs | 42 +++++++++++++++++--
+ 1 file changed, 39 insertions(+), 3 deletions(-)
+
+diff --git a/crates/cordial-runtime/src/client_settings.rs b/crates/cordial-runtime/src/client_settings.rs
+index 745cd1f..5afacbc 100644
+--- a/crates/cordial-runtime/src/client_settings.rs
++++ b/crates/cordial-runtime/src/client_settings.rs
+@@ -139,9 +139,24 @@ fn engine_cache_path() -> PathBuf {
+ /// both ask the same compressed endpoint, so one decompressor.
+ fn fetch_and_decompress(url: &str) -> Result<String, String> {
+     let raw = cordial_update::http::get_bytes(url).map_err(|e| e.to_string())?;
+-    let decompressed =
+-        zstd::stream::decode_all(std::io::Cursor::new(raw)).map_err(|e| format!("zstd decode: {e}"))?;
+-    String::from_utf8(decompressed).map_err(|e| format!("not utf-8: {e}"))
++    unpack(raw)
++}
++
++/// The first four bytes of every zstd frame.
++const ZSTD_MAGIC: [u8; 4] = [0x28, 0xB5, 0x2F, 0xFD];
++
++/// The body as text, unpacked when it is a zstd frame and as it came otherwise.
++///
++/// Rokori's server sends the `.zst` document with `Content-Encoding: zstd`,
++/// and Cloudflare in front of it unpacks it for any client that doesn't ask
++/// for zstd, which this one doesn't. So the same URL comes back as plain JSON.
++fn unpack(raw: Vec<u8>) -> Result<String, String> {
++    let text = if raw.starts_with(&ZSTD_MAGIC) {
++        zstd::stream::decode_all(std::io::Cursor::new(raw)).map_err(|e| format!("zstd decode: {e}"))?
++    } else {
++        raw
++    };
++    String::from_utf8(text).map_err(|e| format!("not utf-8: {e}"))
+ }
+ 
+ fn fresh(path: &Path) -> Option<String> {
+@@ -756,6 +771,27 @@ mod history {
+ #[cfg(test)]
+ mod tests {
+ 
++    #[test]
++    fn a_zstd_frame_is_unpacked() {
++        let doc = r#"{"applicationSettings":{"FFlagX":"True"}}"#;
++        let packed = zstd::stream::encode_all(std::io::Cursor::new(doc), 3).unwrap();
++        assert_eq!(unpack(packed).unwrap(), doc);
++    }
++
++    // What clientsettingscdn.rokori.com sends for GoogleAndroidApp.zst when the request has no zstd in Accept-Encoding
++    #[test]
++    fn a_document_cloudflare_already_unpacked_is_used_as_it_came() {
++        let doc = r#"{"applicationSettings":{"FFlagX":"True"}}"#;
++        assert_eq!(unpack(doc.as_bytes().to_vec()).unwrap(), doc);
++    }
++
++    #[test]
++    fn a_broken_zstd_frame_still_fails() {
++        let mut bad = ZSTD_MAGIC.to_vec();
++        bad.extend_from_slice(b"not a frame");
++        assert!(unpack(bad).unwrap_err().starts_with("zstd decode"));
++    }
++
+     #[test]
+     fn cordial_owned_keys_do_not_reach_roblox_settings() {
+         // `CordialGraphicsBackend` asks Cordial whether to offer the engine a
+-- 
+2.43.0
+

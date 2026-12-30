@@ -1,0 +1,108 @@
+From cfa7c53a1e31b5d12fb009ce7d1abbd95f200785 Mon Sep 17 00:00:00 2001
+From: Rokori <dev@rokori.invalid>
+Date: Thu, 12 Nov 2026 16:35:17 +1300
+Subject: [PATCH 05/10] bionic: native __FD_SET_chk, __FD_CLR_chk and
+ __FD_ISSET_chk
+
+On x86-64 these three fell through to generated stubs that set nothing and
+answered 0, so FD_SET left the set empty and a select() on RakNet's socket
+never saw it readable. glibc has no export for them (its FD_* are macros).
+They now do bionic's FORTIFY check and the bit, like the arm64 guest's
+fd_chk in guest_sys.rs. Found by a player whose joins failed on Linux.
+---
+ crates/cordial-runtime/src/bionic/mod.rs | 68 ++++++++++++++++++++++++
+ 1 file changed, 68 insertions(+)
+
+diff --git a/crates/cordial-runtime/src/bionic/mod.rs b/crates/cordial-runtime/src/bionic/mod.rs
+index 7b5c448..94701d5 100644
+--- a/crates/cordial-runtime/src/bionic/mod.rs
++++ b/crates/cordial-runtime/src/bionic/mod.rs
+@@ -46,6 +46,12 @@ pub fn function_overrides() -> Vec<(&'static str, *mut c_void)> {
+         f!("__poll_chk", poll_chk),
+         f!("__readlink_chk", readlink_chk),
+         f!("__fread_chk", fread_chk),
++        // bionic's FD_SET, FD_CLR and FD_ISSET are these calls rather than
++        // macros, and glibc exports none of them. As stubs they set nothing and
++        // answered 0, so a select() on RakNet's socket never saw it readable.
++        f!("__FD_SET_chk", fd_set_chk),
++        f!("__FD_CLR_chk", fd_clr_chk),
++        f!("__FD_ISSET_chk", fd_isset_chk),
+         // Android system properties. Desktop values, so Roblox stops believing
+         // it is on a phone. Framework-layer policy, implemented here because the
+         // native side reads it through libc.
+@@ -486,6 +492,42 @@ extern "C" fn fread_chk(
+     unsafe { fread(ptr, size, n, stream) }
+ }
+ 
++/// The word and bit for `fd` in the caller's `fd_set`, after bionic's own
++/// check: the fd in `[0, FD_SETSIZE)` and the set at least 128 bytes, or abort.
++/// This one keeps the check because without it a bad fd writes past the set.
++fn fd_bit(name: &str, fd: c_int, set: *const u64, size: usize) -> (*const u64, u64) {
++    if !(0..1024).contains(&fd) {
++        eprintln!("FORTIFY: {name}: file descriptor {fd} is < 0 or >= FD_SETSIZE");
++        std::process::abort();
++    }
++    if size < 128 {
++        eprintln!("FORTIFY: {name}: set is too small: {size} < 128");
++        std::process::abort();
++    }
++    // SAFETY: fd / 64 is under 16 and the set holds 16 words, both checked above.
++    (unsafe { set.add(fd as usize / 64) }, 1u64 << (fd % 64))
++}
++
++extern "C" fn fd_set_chk(fd: c_int, set: *mut u64, size: usize) {
++    let (word, bit) = fd_bit("__FD_SET_chk", fd, set, size);
++    let word = word as *mut u64;
++    // SAFETY: inside the caller's fd_set, checked by fd_bit.
++    unsafe { word.write(word.read() | bit) }
++}
++
++extern "C" fn fd_clr_chk(fd: c_int, set: *mut u64, size: usize) {
++    let (word, bit) = fd_bit("__FD_CLR_chk", fd, set, size);
++    let word = word as *mut u64;
++    // SAFETY: inside the caller's fd_set, checked by fd_bit.
++    unsafe { word.write(word.read() & !bit) }
++}
++
++extern "C" fn fd_isset_chk(fd: c_int, set: *const u64, size: usize) -> c_int {
++    let (word, bit) = fd_bit("__FD_ISSET_chk", fd, set, size);
++    // SAFETY: inside the caller's fd_set, checked by fd_bit.
++    (unsafe { word.read() } & bit != 0) as c_int
++}
++
+ /// What Cordial reports for `ro.*` system properties.
+ ///
+ /// These are the values §4.2's "Roblox thinks you're mobile" fix turns on. They
+@@ -1448,3 +1490,29 @@ mod netdb_tests {
+         }
+     }
+ }
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn fd_macros_set_clear_and_test() {
++        let names: Vec<&str> = function_overrides().into_iter().map(|(n, _)| n).collect();
++        for name in ["__FD_SET_chk", "__FD_CLR_chk", "__FD_ISSET_chk"] {
++            assert!(names.contains(&name), "{name} is not provided");
++        }
++        let mut set = [0u64; 16];
++        let size = std::mem::size_of_val(&set);
++        for fd in [0, 5, 63, 64, 1023] {
++            assert_eq!(fd_isset_chk(fd, set.as_ptr(), size), 0);
++            fd_set_chk(fd, set.as_mut_ptr(), size);
++            assert_eq!(fd_isset_chk(fd, set.as_ptr(), size), 1, "fd {fd}");
++        }
++        assert_eq!(set[0], 1 | 1 << 5 | 1 << 63);
++        assert_eq!(set[1], 1);
++        assert_eq!(set[15], 1 << 63);
++        fd_clr_chk(5, set.as_mut_ptr(), size);
++        assert_eq!(fd_isset_chk(5, set.as_ptr(), size), 0);
++        assert_eq!(fd_isset_chk(0, set.as_ptr(), size), 1);
++    }
++}
+-- 
+2.43.0
+

@@ -1,0 +1,59 @@
+From f1b3c29d6d1a43f9e09efb2f021674e5c4e45fd9 Mon Sep 17 00:00:00 2001
+From: Rokori <dev@rokori.invalid>
+Date: Mon, 16 Nov 2026 15:42:32 +1300
+Subject: [PATCH 08/10] AppImage: RPATH in place of RUNPATH
+
+A player ran the AppImage and got "libgtk-4.so.1: undefined symbol:
+pango_font_map_add_font_file". LD_LIBRARY_PATH is searched before RUNPATH,
+so when it points at the host's libraries cordial-shell loads the host's
+GTK stack, and a host whose GTK 4.18 is newer than its pango breaks there.
+
+Every bundled ELF now carries DT_RPATH with the same paths, which the loader
+searches before LD_LIBRARY_PATH, and the build fails if any RUNPATH is left.
+
+Checked on the 7617531 AppDir: with LD_LIBRARY_PATH=/lib/x86_64-linux-gnu,
+before = host libgtk-4, libpango, libharfbuzz and libadwaita; after = all
+four from the bundle. A plain start loads the same 105 libraries as before
+(99 bundled). 144 files changed, 0 RUNPATH left.
+---
+ packaging/appimage/build-appimage.sh | 24 ++++++++++++++++++++++++
+ 1 file changed, 24 insertions(+)
+
+diff --git a/packaging/appimage/build-appimage.sh b/packaging/appimage/build-appimage.sh
+index b663c95..3676d94 100755
+--- a/packaging/appimage/build-appimage.sh
++++ b/packaging/appimage/build-appimage.sh
+@@ -568,6 +568,30 @@ while [ "$added" -gt 0 ]; do
+     echo "  pass $pass: completed $added"
+ done
+ 
++echo "==> RPATH in place of RUNPATH"
++# LD_LIBRARY_PATH is searched before RUNPATH, so a player who has it pointing
++# at the host's libraries gets the host's GTK stack instead of the bundled one,
++# and a host whose libgtk-4 is newer than its pango fails with "undefined
++# symbol: pango_font_map_add_font_file" (Rokori player report, 2026-11-16).
++# DT_RPATH is searched before LD_LIBRARY_PATH, so the bundled stack always
++# loads as one set. The paths stay the same, only the tag changes.
++while IFS= read -r -d '' elf; do
++    case "$(readelf -d "$elf" 2>/dev/null)" in
++        *'(RUNPATH)'*) patchelf --force-rpath --set-rpath "$(patchelf --print-rpath "$elf")" "$elf" ;;
++    esac
++done < <(find "$appdir/usr/bin" "$appdir/usr/lib" "$appdir/usr/libexec" \
++    -type f \( -executable -o -name '*.so*' \) -print0 2>/dev/null)
++runpath_left=0
++while IFS= read -r -d '' elf; do
++    case "$(readelf -d "$elf" 2>/dev/null)" in
++        *'(RUNPATH)'*) echo "  still RUNPATH: ${elf#"$appdir"/}" >&2; runpath_left=$((runpath_left + 1)) ;;
++    esac
++done < <(find "$appdir/usr" -type f \( -executable -o -name '*.so*' \) -print0 2>/dev/null)
++if [ "$runpath_left" -gt 0 ]; then
++    echo "error: $runpath_left bundled ELF files still carry RUNPATH" >&2
++    exit 1
++fi
++
+ echo "==> compiling GSettings schemas into the AppDir"
+ # Looked up by GIO through GSETTINGS_SCHEMA_DIR at runtime (see AppRun), not
+ # discoverable from any binary's DT_NEEDED entries, so linuxdeploy's walk
+-- 
+2.43.0
+

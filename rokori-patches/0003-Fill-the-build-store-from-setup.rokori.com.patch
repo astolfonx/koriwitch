@@ -1,0 +1,39 @@
+From 51cf1d9c67985954a8f82ccdce8b8a09668aa0d4 Mon Sep 17 00:00:00 2001
+From: Rokori <dev@rokori.invalid>
+Date: Thu, 12 Nov 2026 14:07:01 +1300
+Subject: [PATCH 03/10] Fill the build store from setup.rokori.com
+
+update_store and obtain_into_store named APKPure directly instead of going
+through all(), so the first-run Download button, the Updates page and the
+background update still fetched Roblox's APK, which the trust list now refuses.
+Tested headless: 259,657,397 bytes from setup.rokori.com, signer 1e08a903,
+filed as 2.742.0.1059.
+---
+ crates/cordial-update/src/provider/mod.rs | 4 ++--
+ 1 file changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/crates/cordial-update/src/provider/mod.rs b/crates/cordial-update/src/provider/mod.rs
+index f1d257e..54a1f10 100644
+--- a/crates/cordial-update/src/provider/mod.rs
++++ b/crates/cordial-update/src/provider/mod.rs
+@@ -575,7 +575,7 @@ pub fn obtain_into_store(
+     cancel: &Cancel,
+     progress: &mut dyn FnMut(Progress),
+ ) -> Result<String, Unreachable> {
+-    obtain_into_store_from(&mirror::ApkPure, version, root, &crate::apk_signature::pinned(), cancel, progress)
++    obtain_into_store_from(&rokori::Rokori, version, root, &crate::apk_signature::pinned(), cancel, progress)
+ }
+ 
+ pub(crate) fn obtain_into_store_from(
+@@ -659,7 +659,7 @@ pub fn update_store(
+     progress: &mut dyn FnMut(Progress),
+ ) -> Result<String, Unreachable> {
+     update_store_from(
+-        &mirror::ApkPure,
++        &rokori::Rokori,
+         store,
+         &crate::apk_signature::pinned(),
+         &crate::install::engine_dir(),
+-- 
+2.43.0
+

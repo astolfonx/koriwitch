@@ -1,0 +1,29 @@
+From 8ea7f5b66b371ab56e5f9e02a9387ed9fc0d5d04 Mon Sep 17 00:00:00 2001
+From: Rokori <dev@rokori.invalid>
+Date: Thu, 12 Nov 2026 14:17:08 +1300
+Subject: [PATCH 04/10] AppImage: read all of ldconfig's output in the closure
+ pass
+
+awk exited on the first match, ldconfig took SIGPIPE, and under set -o
+pipefail the build stopped at random with exit 141 (two runs in a row here:
+one passed, one died mid closure).
+---
+ packaging/appimage/build-appimage.sh | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/packaging/appimage/build-appimage.sh b/packaging/appimage/build-appimage.sh
+index 70fd04d..b663c95 100755
+--- a/packaging/appimage/build-appimage.sh
++++ b/packaging/appimage/build-appimage.sh
+@@ -550,7 +550,7 @@ while [ "$added" -gt 0 ]; do
+             [ -z "$needed" ] && continue
+             is_never_bundled "$needed" && continue
+             [ -e "$appdir/usr/lib/$needed" ] && continue
+-            src=$(ldconfig -p 2>/dev/null | awk -v n="$needed" '$1 == n { print $NF; exit }')
++            src=$(ldconfig -p 2>/dev/null | awk -v n="$needed" '$1 == n && !seen { print $NF; seen = 1 }')
+             if [ -z "$src" ] || [ ! -e "$src" ]; then
+                 echo "error: $elf needs $needed, which is neither bundled nor on this build host" >&2
+                 echo "  linuxdeploy's excludelist dropped it, assuming a host has it -- this one" >&2
+-- 
+2.43.0
+

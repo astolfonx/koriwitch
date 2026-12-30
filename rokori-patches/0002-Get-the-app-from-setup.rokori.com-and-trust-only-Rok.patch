@@ -1,0 +1,159 @@
+From a58aa9f71046e185df96fab2533e0cf7be399d8c Mon Sep 17 00:00:00 2001
+From: Rokori <dev@rokori.invalid>
+Date: Thu, 12 Nov 2026 13:55:38 +1300
+Subject: [PATCH 02/10] Get the app from setup.rokori.com and trust only Rokori
+ signing key
+
+---
+ crates/cordial-update/src/provider/mirror.rs  | 10 ++--
+ crates/cordial-update/src/provider/mod.rs     |  3 +-
+ crates/cordial-update/src/provider/rokori.rs  | 52 +++++++++++++++++++
+ .../trust/roblox-signing-certificates.json    |  8 +--
+ 4 files changed, 63 insertions(+), 10 deletions(-)
+ create mode 100755 crates/cordial-update/src/provider/rokori.rs
+
+diff --git a/crates/cordial-update/src/provider/mirror.rs b/crates/cordial-update/src/provider/mirror.rs
+index e8bb512..e17f4d3 100644
+--- a/crates/cordial-update/src/provider/mirror.rs
++++ b/crates/cordial-update/src/provider/mirror.rs
+@@ -520,8 +520,8 @@ fn downloads_for(d: &[u8], version: &str) -> Vec<String> {
+ /// **The ceiling is applied to what arrives, not to `Content-Length`.** A
+ /// declared length is a claim by the same party supplying the bytes; checking
+ /// it is a cheap early refusal and must never be the only check.
+-fn download(
+-    mirror: &Mirror,
++pub(super) fn download(
++    allowed: &url_policy::Allowed,
+     url: &str,
+     cancel: &super::Cancel,
+     dest: &Path,
+@@ -529,7 +529,7 @@ fn download(
+ ) -> Result<(), Unreachable> {
+     let agent = url_policy::agent(CONNECT, ARCHIVE_TRANSFER);
+     let (final_url, mut response) =
+-        url_policy::walk(&agent, url, &mirror.download_allowed(), &[])?;
++        url_policy::walk(&agent, url, allowed, &[])?;
+ 
+     let status = response.status().as_u16();
+     if !(200..300).contains(&status) {
+@@ -738,7 +738,7 @@ impl Provider for ApkPure {
+         let result = (|| -> Result<(), Unreachable> {
+             for (i, url) in urls.iter().enumerate() {
+                 let dest = into.join(format!("candidate-{i}.apk"));
+-                download(&mirror, url, cancel, &dest, progress)?;
++                download(&allowed, url, cancel, &dest, progress)?;
+                 landed.push(dest);
+                 // **Stop as soon as what has landed is enough.** The measured
+                 // ordinary case is one monolithic archive carrying both the
+@@ -809,7 +809,7 @@ fn held(files: &[PathBuf]) -> (Option<PathBuf>, Option<PathBuf>) {
+ /// This reads the archives rather than their names, because the names came from
+ /// the mirror. A monolithic APK holding both is reported as both, which is what
+ /// [`Archives`] is for.
+-fn classify(files: &[PathBuf]) -> Option<Archives> {
++pub(super) fn classify(files: &[PathBuf]) -> Option<Archives> {
+     let (engine, assets) = held(files);
+     let engine = engine?;
+     Some(Archives { base: assets.unwrap_or_else(|| engine.clone()), split: engine })
+diff --git a/crates/cordial-update/src/provider/mod.rs b/crates/cordial-update/src/provider/mod.rs
+index c12560f..f1d257e 100644
+--- a/crates/cordial-update/src/provider/mod.rs
++++ b/crates/cordial-update/src/provider/mod.rs
+@@ -112,6 +112,7 @@ impl Cancel {
+ 
+ pub mod import;
+ pub mod mirror;
++pub mod rokori;
+ 
+ /// A version a provider says it can supply.
+ ///
+@@ -218,7 +219,7 @@ pub enum Want {
+ ///
+ /// Sober's copy is not a source. See the module documentation and [`import`].
+ pub fn all() -> Vec<Box<dyn Provider>> {
+-    vec![Box::new(mirror::ApkPure::default())]
++    vec![Box::new(rokori::Rokori)]
+ }
+ 
+ /// The source named `name`, for a user who has chosen one.
+diff --git a/crates/cordial-update/src/provider/rokori.rs b/crates/cordial-update/src/provider/rokori.rs
+new file mode 100755
+index 0000000..312471d
+--- /dev/null
++++ b/crates/cordial-update/src/provider/rokori.rs
+@@ -0,0 +1,52 @@
++use super::{Archives, Available, Progress, Provider};
++use crate::url_policy;
++use crate::Unreachable;
++use std::path::Path;
++
++#[derive(Debug, Default)]
++pub struct Rokori;
++
++// Rokori ships one engine version at a time, so a new engine means a new Cordial build
++fn version() -> Available {
++    Available { name: "2.742.0.1059".into(), code: 1059 }
++}
++
++impl Provider for Rokori {
++    fn name(&self) -> &'static str {
++        "rokori"
++    }
++
++    fn needs_network(&self) -> bool {
++        true
++    }
++
++    fn newest(&self, progress: &mut dyn FnMut(Progress)) -> Result<Available, Unreachable> {
++        progress(Progress::Asking { provider: self.name() });
++        Ok(version())
++    }
++
++    fn fetch(
++        &self,
++        wanted: &Available,
++        cancel: &super::Cancel,
++        into: &Path,
++        progress: &mut dyn FnMut(Progress),
++    ) -> Result<Archives, Unreachable> {
++        if into.read_dir().map(|mut d| d.next().is_some()).unwrap_or(false) {
++            return Err(Unreachable::NoSource { why: format!("{} is not empty", into.display()) });
++        }
++        if wanted.name != version().name {
++            return Err(Unreachable::NoSource { why: format!("Rokori has {}, not {}", version().name, wanted.name) });
++        }
++        let archive = "https://setup.rokori.com/Rokori.apk";
++        let dest = into.join("base.apk");
++        super::mirror::download(&url_policy::Allowed::exactly("setup.rokori.com"), archive, cancel, &dest, progress)?;
++        super::mirror::classify(std::slice::from_ref(&dest)).ok_or_else(|| {
++            let _ = std::fs::remove_file(&dest);
++            Unreachable::Malformed {
++                url: archive.into(),
++                why: format!("{} is missing from the archive", crate::apk::LIBRARY_IN_APK),
++            }
++        })
++    }
++}
+diff --git a/packaging/trust/roblox-signing-certificates.json b/packaging/trust/roblox-signing-certificates.json
+index c6e3342..d0a9336 100644
+--- a/packaging/trust/roblox-signing-certificates.json
++++ b/packaging/trust/roblox-signing-certificates.json
+@@ -23,12 +23,12 @@
+     "a key the phone build is not, and keeping it out of `certificates` means it",
+     "widens nothing an update or a mirror download will install."
+   ],
+-  "package": "com.roblox.client",
++  "package": "com.rokori.client",
+   "certificates": [
+     {
+-      "sha256": "44932ea35a17a267372d71b54d1a0cb3da0dca5113e94406ae2fe18090ba1477",
+-      "seen_in": "2.734.0.917, x86_64, verified 2026-08-26",
+-      "note": "Read from the base.apk Sober downloaded on this machine, and cross-checked with an independent implementation of the v2 signing-block parse before being written down."
++      "sha256": "1e08a903aef9c3a721510b64ec764d01d3d094eb954161b62544ea8f187b5953",
++      "seen_in": "Rokori 2.742.0.1059, x86_64 and arm64, setup.rokori.com/Rokori.apk sha256 3e638d18, verified 2026-11-12",
++      "note": "Rokori's signing key. Roblox's is not trusted in this build."
+     }
+   ],
+   "quest_certificates": [
+-- 
+2.43.0
+

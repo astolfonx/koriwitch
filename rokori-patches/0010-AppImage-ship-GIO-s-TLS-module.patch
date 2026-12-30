@@ -1,0 +1,72 @@
+From f4a801bdbc62cf71230a8c5418c249d8b959da43 Mon Sep 17 00:00:00 2001
+From: Rokori <dev@rokori.invalid>
+Date: Tue, 17 Nov 2026 00:33:14 +1300
+Subject: [PATCH 10/10] AppImage: ship GIO's TLS module
+
+The bundled libgio looks for modules only where the build host keeps them
+(/usr/lib/x86_64-linux-gnu/gio/modules). Fedora and openSUSE keep theirs in
+/usr/lib64/gio/modules and Arch in /usr/lib/gio/modules, so on those hosts GIO
+had no TLS backend: sign in failed with "TLS support is not available", and
+chat, More and joining games went dead with it. A player on such a host got it
+working by pointing GIO_EXTRA_MODULES at their own module.
+
+build-appimage.sh now copies glib-networking's libgiognutls.so into
+usr/lib/gio/modules (RPATH $ORIGIN/../.., dependencies through the closure
+pass), and AppRun puts that directory first in GIO_EXTRA_MODULES, so the
+bundled module loads and a host copy of the same name is skipped.
+---
+ packaging/appimage/AppRun            |  7 +++++++
+ packaging/appimage/build-appimage.sh | 19 +++++++++++++++++++
+ 2 files changed, 26 insertions(+)
+
+diff --git a/packaging/appimage/AppRun b/packaging/appimage/AppRun
+index ae1dc6e..eb091dd 100755
+--- a/packaging/appimage/AppRun
++++ b/packaging/appimage/AppRun
+@@ -30,6 +30,13 @@ export LD_LIBRARY_PATH="${APPDIR}/usr/lib:${LD_LIBRARY_PATH:-}"
+ # a copy into usr/share/glib-2.0/schemas for exactly this reason.
+ export GSETTINGS_SCHEMA_DIR="${APPDIR}/usr/share/glib-2.0/schemas"
+ 
++# GIO's TLS backend is a module, and the bundled libgio looks for modules only
++# where the build host keeps them (/usr/lib/x86_64-linux-gnu/gio/modules).
++# Fedora and openSUSE use /usr/lib64/gio/modules and Arch /usr/lib/gio/modules,
++# so there GIO had no TLS at all. build-appimage.sh ships the module; listed
++# first, it is the one that loads, and a host copy of the same name is skipped.
++export GIO_EXTRA_MODULES="${APPDIR}/usr/lib/gio/modules${GIO_EXTRA_MODULES:+:${GIO_EXTRA_MODULES}}"
++
+ export XDG_DATA_DIRS="${APPDIR}/usr/share:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
+ 
+ # ---------------------------------------------------------------------------
+diff --git a/packaging/appimage/build-appimage.sh b/packaging/appimage/build-appimage.sh
+index 3676d94..0cd546f 100755
+--- a/packaging/appimage/build-appimage.sh
++++ b/packaging/appimage/build-appimage.sh
+@@ -474,6 +474,25 @@ if [ -n "$webkit_share" ] && [ -d "$webkit_share" ]; then
+     cp -a "$webkit_share/." "$appdir/usr/share/webkitgtk-6.0/"
+ fi
+ 
++echo "==> GIO's TLS module"
++# glib-networking's libgiognutls.so is GIO's TLS backend, loaded by path from
++# the module directory baked into libgio, never through DT_NEEDED. The bundled
++# libgio only looks where this build host keeps modules, so on Fedora, openSUSE
++# and Arch GIO had no TLS: sign in failed with "TLS support is not available",
++# and chat, More and joining games went dead with it (Rokori player report,
++# 2026-11-16, fixed on their side by pointing GIO_EXTRA_MODULES at the host's
++# module). This ships the build host's module, built against the GnuTLS bundled
++# here, and AppRun puts its directory first in GIO_EXTRA_MODULES. Its own
++# dependencies go through the closure pass below like everything in usr/lib.
++gio_modules=$(pkg-config --variable=giomoduledir gio-2.0 2>/dev/null || true)
++if [ -z "$gio_modules" ] || [ ! -f "$gio_modules/libgiognutls.so" ]; then
++    echo "error: glib-networking's libgiognutls.so is not installed (apt install glib-networking)" >&2
++    echo "  the AppImage would have no TLS on any host that keeps GIO modules elsewhere" >&2
++    exit 1
++fi
++install -Dm644 "$gio_modules/libgiognutls.so" "$appdir/usr/lib/gio/modules/libgiognutls.so"
++patchelf --set-rpath '$ORIGIN/../..' "$appdir/usr/lib/gio/modules/libgiognutls.so"
++
+ echo "==> completing the dependency closure linuxdeploy's excludelist dropped"
+ # linuxdeploy carries its own fixed list of libraries it assumes every host
+ # already has, and does not copy them regardless of what --executable or
+-- 
+2.43.0
+

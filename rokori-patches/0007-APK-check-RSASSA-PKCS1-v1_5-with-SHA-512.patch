@@ -1,0 +1,185 @@
+From 7617531a42ee4c6045df49335817cda87e4f8f1e Mon Sep 17 00:00:00 2001
+From: Rokori <dev@rokori.invalid>
+Date: Mon, 16 Nov 2026 09:15:36 +1300
+Subject: [PATCH 07/10] APK check: RSASSA-PKCS1-v1_5 with SHA-512
+
+apksigner signs with algorithm 0x0104 (chunked SHA-512 content digest) for any RSA key over 3072 bits,
+and Rokori's own key is 4096 bits, so its APK was refused as "signed with an algorithm Cordial does not
+verify". The digest checked is now the one the verified signature's algorithm implies, and the chunked
+digest is generic over SHA-256 and SHA-512. Nothing else is accepted that was refused before.
+
+Checked: the 11 apk_signature tests pass; verify-apk on the own-key APK (fdff5189) says verified,
+836d0ca5; on the live old-key APK, verified, 1e08a903; on the own-key APK with one byte flipped at
+100,000,000, refused, contents do not match the digest that was signed.
+---
+ crates/cordial-update/src/apk_signature.rs | 70 +++++++++++++---------
+ 1 file changed, 43 insertions(+), 27 deletions(-)
+
+diff --git a/crates/cordial-update/src/apk_signature.rs b/crates/cordial-update/src/apk_signature.rs
+index 4027563..90ef3ce 100644
+--- a/crates/cordial-update/src/apk_signature.rs
++++ b/crates/cordial-update/src/apk_signature.rs
+@@ -77,15 +77,18 @@ const BLOCK_ID_V3: u32 = 0xf053_68c0;
+ /// and that sentence cannot be edited without breaking the v2 signature.
+ const ATTR_STRIPPING_PROTECTION: u32 = 0xbeef_f00d;
+ 
+-/// Content digest algorithm ids from the specification. Only the SHA-256 chunked
+-/// form is accepted: SHA-512 is permitted by the scheme and is not what Android
+-/// builds use, and a verifier that silently accepts an algorithm it has never
+-/// seen a real archive use is a verifier nobody has tested.
++/// Content digest algorithm ids from the specification. SHA-256 is the chunked
++/// form Roblox's builds use. The SHA-512 form comes only with
++/// [`SIG_RSA_PKCS1_SHA512`], which apksigner picks for any RSA key over 3072
++/// bits, the way Rokori's own key is signed since 2026-11-16; a verifier that
++/// silently accepted an algorithm no real archive had shown it would be one
++/// nobody has tested.
+ const CONTENT_DIGEST_CHUNKED_SHA256: u32 = 1;
+ 
+ /// Signature algorithm ids, from the specification.
+ const SIG_RSA_PSS_SHA256: u32 = 0x0101;
+ const SIG_RSA_PKCS1_SHA256: u32 = 0x0103;
++const SIG_RSA_PKCS1_SHA512: u32 = 0x0104;
+ const SIG_ECDSA_SHA256: u32 = 0x0201;
+ 
+ /// The chunk size the scheme fixes. Not tunable; it is part of the digest.
+@@ -263,13 +266,12 @@ fn locate(file: &mut File, len: u64) -> Result<Layout, Refusal> {
+ }
+ 
+ /// One chunk's digest: `H(0xa5 || uint32le(len) || chunk)`.
+-fn chunk_digest(chunk: &[u8]) -> [u8; 32] {
+-    use sha2::{Digest, Sha256};
+-    let mut h = Sha256::new();
++fn chunk_digest<H: sha2::Digest>(chunk: &[u8]) -> Vec<u8> {
++    let mut h = H::new();
+     h.update([0xa5u8]);
+     h.update((chunk.len() as u32).to_le_bytes());
+     h.update(chunk);
+-    h.finalize().into()
++    h.finalize().to_vec()
+ }
+ 
+ /// The scheme's chunked content digest over the three covered regions.
+@@ -277,18 +279,17 @@ fn chunk_digest(chunk: &[u8]) -> [u8; 32] {
+ /// The EOCD's central-directory offset is replaced by the signing block's
+ /// offset before it is digested — see the module doc for why that substitution
+ /// is load-bearing rather than a quirk.
+-fn content_digest(file: &mut File, layout: &Layout, len: u64) -> Result<[u8; 32], Refusal> {
+-    use sha2::{Digest, Sha256};
+-    let mut chunks: Vec<[u8; 32]> = Vec::new();
++fn content_digest<H: sha2::Digest>(file: &mut File, layout: &Layout, len: u64) -> Result<Vec<u8>, Refusal> {
++    let mut chunks: Vec<Vec<u8>> = Vec::new();
+     let mut buf = vec![0u8; CHUNK];
+ 
+-    let mut region = |file: &mut File, from: u64, to: u64, chunks: &mut Vec<[u8; 32]>| -> Result<(), Refusal> {
++    let mut region = |file: &mut File, from: u64, to: u64, chunks: &mut Vec<Vec<u8>>| -> Result<(), Refusal> {
+         let mut at = from;
+         while at < to {
+             let n = std::cmp::min(CHUNK as u64, to - at) as usize;
+             file.seek(SeekFrom::Start(at)).map_err(|e| Refusal::Io(e.to_string()))?;
+             file.read_exact(&mut buf[..n]).map_err(|e| Refusal::Io(e.to_string()))?;
+-            chunks.push(chunk_digest(&buf[..n]));
++            chunks.push(chunk_digest::<H>(&buf[..n]));
+             at += n as u64;
+         }
+         Ok(())
+@@ -305,16 +306,16 @@ fn content_digest(file: &mut File, layout: &Layout, len: u64) -> Result<[u8; 32]
+     }
+     eocd[16..20].copy_from_slice(&(layout.signing_block.0 as u32).to_le_bytes());
+     for piece in eocd.chunks(CHUNK) {
+-        chunks.push(chunk_digest(piece));
++        chunks.push(chunk_digest::<H>(piece));
+     }
+ 
+-    let mut top = Sha256::new();
++    let mut top = H::new();
+     top.update([0x5au8]);
+     top.update((chunks.len() as u32).to_le_bytes());
+     for c in &chunks {
+         top.update(c);
+     }
+-    Ok(top.finalize().into())
++    Ok(top.finalize().to_vec())
+ }
+ 
+ /// Pull the public key bytes and algorithm out of a DER SubjectPublicKeyInfo.
+@@ -384,6 +385,11 @@ fn verify_signature(alg: u32, key_der: &[u8], signed: &[u8], sig: &[u8]) -> Resu
+             &key,
+         )
+         .verify(signed, sig),
++        (SIG_RSA_PKCS1_SHA512, true) => signature::UnparsedPublicKey::new(
++            &signature::RSA_PKCS1_2048_8192_SHA512,
++            &key,
++        )
++        .verify(signed, sig),
+         (SIG_RSA_PSS_SHA256, true) => signature::UnparsedPublicKey::new(
+             &signature::RSA_PSS_2048_8192_SHA256,
+             &key,
+@@ -507,7 +513,7 @@ pub fn verify(path: &Path) -> Result<Signer, Refusal> {
+     // The first signature whose algorithm is one this verifies. The scheme
+     // permits several; one that checks out is proof, and an algorithm this does
+     // not know is skipped rather than treated as a pass.
+-    let mut verified = false;
++    let mut verified: Option<u32> = None;
+     let mut last = Refusal::SignatureInvalid("no signature used a supported algorithm");
+     while signatures.remaining() > 0 {
+         let mut one = match signatures.sized() {
+@@ -533,15 +539,17 @@ pub fn verify(path: &Path) -> Result<Signer, Refusal> {
+         }
+         match verify_signature(alg, public_key, signed_bytes, sig) {
+             Ok(()) => {
+-                verified = true;
++                verified = Some(alg);
+                 break;
+             }
+             Err(e) => last = e,
+         }
+     }
+-    if !verified {
++    let Some(verified) = verified else {
+         return Err(last);
+-    }
++    };
++    // The digest checked is the one the verified signature's algorithm implies
++    let wide = verified == SIG_RSA_PKCS1_SHA512;
+ 
+     // The signed data holds the digests, the certificates and the attributes.
+     let mut sd = Reader::new(signed_bytes);
+@@ -563,20 +571,28 @@ pub fn verify(path: &Path) -> Result<Signer, Refusal> {
+             Some(v) => v.buf,
+             None => break,
+         };
+-        // The signature algorithm implies its digest; the chunked SHA-256 form
+-        // is the one this computes.
+-        if matches!(alg, SIG_RSA_PKCS1_SHA256 | SIG_RSA_PSS_SHA256 | SIG_ECDSA_SHA256)
+-            || alg == CONTENT_DIGEST_CHUNKED_SHA256
+-        {
++        // The signature algorithm implies its digest: chunked SHA-512 for
++        // SIG_RSA_PKCS1_SHA512, chunked SHA-256 for the rest.
++        let fits = if wide {
++            alg == SIG_RSA_PKCS1_SHA512
++        } else {
++            matches!(alg, SIG_RSA_PKCS1_SHA256 | SIG_RSA_PSS_SHA256 | SIG_ECDSA_SHA256)
++                || alg == CONTENT_DIGEST_CHUNKED_SHA256
++        };
++        if fits {
+             expected = Some(value.to_vec());
+             break;
+         }
+     }
+     let expected = expected.ok_or(Refusal::SignatureInvalid(
+-        "the signed data carries no SHA-256 content digest",
++        "the signed data carries no content digest for its signature",
+     ))?;
+ 
+-    let actual = content_digest(&mut file, &layout, len)?;
++    let actual = if wide {
++        content_digest::<sha2::Sha512>(&mut file, &layout, len)?
++    } else {
++        content_digest::<sha2::Sha256>(&mut file, &layout, len)?
++    };
+     if expected != actual {
+         // **This is the one that means the file was changed after signing.**
+         return Err(Refusal::SignatureInvalid(
+-- 
+2.43.0
+

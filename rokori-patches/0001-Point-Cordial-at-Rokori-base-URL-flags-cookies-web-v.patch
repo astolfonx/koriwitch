@@ -1,0 +1,433 @@
+From c82f293ee36789a71d7e358af885f8348f0ba139 Mon Sep 17 00:00:00 2001
+From: Rokori <dev@rokori.invalid>
+Date: Thu, 12 Nov 2026 13:49:04 +1300
+Subject: [PATCH 01/10] Point Cordial at Rokori: base URL, flags, cookies, web
+ view, sign in, presence
+
+---
+ crates/cordial-plugins/src/presence.rs        |  4 +-
+ crates/cordial-runtime/src/browser_tracker.rs |  4 +-
+ crates/cordial-runtime/src/client_settings.rs |  4 +-
+ crates/cordial-runtime/src/cookies.rs         | 14 +++----
+ crates/cordial-runtime/src/roblox_api.rs      |  6 +--
+ crates/cordial-runtime/src/webview.rs         | 26 ++++++-------
+ .../src/browser_account/transport.rs          |  6 +--
+ crates/cordial-shell/src/webview.rs           |  2 +-
+ crates/cordial-shell/src/webview_policy.rs    | 38 +++++++++----------
+ native/init_params.cpp                        |  2 +-
+ 10 files changed, 53 insertions(+), 53 deletions(-)
+
+diff --git a/crates/cordial-plugins/src/presence.rs b/crates/cordial-plugins/src/presence.rs
+index 93e31e3..88a1b19 100644
+--- a/crates/cordial-plugins/src/presence.rs
++++ b/crates/cordial-plugins/src/presence.rs
+@@ -277,7 +277,7 @@ fn buttons_for(place_id: Option<u64>, job_id: Option<&str>) -> Vec<Value> {
+             })),
+             None => buttons.push(json!({
+                 "label": "See game page",
+-                "url": format!("https://www.roblox.com/games/{place}"),
++                "url": format!("https://www.rokori.com/games/{place}"),
+             })),
+         }
+     }
+@@ -524,7 +524,7 @@ mod tests {
+     fn without_a_job_id_there_is_no_join_button() {
+         let b = super::buttons_for(Some(17625359962), None);
+         assert_eq!(b[0]["label"], "See game page");
+-        assert_eq!(b[0]["url"], "https://www.roblox.com/games/17625359962");
++        assert_eq!(b[0]["url"], "https://www.rokori.com/games/17625359962");
+     }
+ 
+     /// With one, the deeplink names the instance.
+diff --git a/crates/cordial-runtime/src/browser_tracker.rs b/crates/cordial-runtime/src/browser_tracker.rs
+index 001d892..e8d5b68 100644
+--- a/crates/cordial-runtime/src/browser_tracker.rs
++++ b/crates/cordial-runtime/src/browser_tracker.rs
+@@ -35,7 +35,7 @@
+ use std::path::{Path, PathBuf};
+ 
+ /// Roblox's device-initialisation endpoint.
+-const URL: &str = "https://apis.roblox.com/browser-tracker-api/device/initialize";
++const URL: &str = "https://apis.rokori.com/browser-tracker-api/device/initialize";
+ 
+ /// The cookie the endpoint answers with.
+ pub const COOKIE: &str = "RBXEventTrackerV2";
+@@ -165,7 +165,7 @@ mod tests {
+     #[test]
+     fn the_tracker_cookie_is_read_out_of_a_set_cookie_header() {
+         assert_eq!(
+-            tracker_from_set_cookie("RBXEventTrackerV2=CreateDate=1/1/2026; Path=/; Domain=.roblox.com")
++            tracker_from_set_cookie("RBXEventTrackerV2=CreateDate=1/1/2026; Path=/; Domain=.rokori.com")
+                 .as_deref(),
+             Some("CreateDate=1/1/2026")
+         );
+diff --git a/crates/cordial-runtime/src/client_settings.rs b/crates/cordial-runtime/src/client_settings.rs
+index 5c82299..745cd1f 100644
+--- a/crates/cordial-runtime/src/client_settings.rs
++++ b/crates/cordial-runtime/src/client_settings.rs
+@@ -74,7 +74,7 @@ use std::time::{Duration, SystemTime};
+ /// `CORDIAL_ENGINE_SETTINGS=0` escape hatch, since `AndroidApp` was never
+ /// shown to be *wrong*, only shown to sometimes disagree with the document
+ /// the engine asks for itself.
+-const URL: &str = "https://clientsettingscdn.roblox.com/v2/settings/application/AndroidApp";
++const URL: &str = "https://clientsettingscdn.rokori.com/v2/settings/application/AndroidApp";
+ 
+ /// The exact URL the engine's own `DynamicFastVariableReloader` asks for
+ /// (captured from `DFLogHttpTraceLight` on a signed-in 2.734.0.917 -- see
+@@ -104,7 +104,7 @@ const URL: &str = "https://clientsettingscdn.roblox.com/v2/settings/application/
+ /// which endpoint works, and this file cannot tell that from either
+ /// document's shape alone.
+ const ENGINE_URL: &str =
+-    "https://clientsettingscdn.roblox.com/v2/settings-compressed/application/GoogleAndroidApp.zst";
++    "https://clientsettingscdn.rokori.com/v2/settings-compressed/application/GoogleAndroidApp.zst";
+ 
+ /// How long a cached copy is used before refetching.
+ ///
+diff --git a/crates/cordial-runtime/src/cookies.rs b/crates/cordial-runtime/src/cookies.rs
+index 433d60d..c701b58 100644
+--- a/crates/cordial-runtime/src/cookies.rs
++++ b/crates/cordial-runtime/src/cookies.rs
+@@ -95,7 +95,7 @@ const KIND: Kind = Kind::Cookies;
+ /// Says what the body is to whoever is looking at it, wherever it ended up.
+ /// It used to end "Keep this file at 0600", which is advice that only means
+ /// anything in one of the two places this can now live.
+-const HEADER: &str = "# cordial cookie store v1 -- a live Roblox session. Treat it as a password.";
++const HEADER: &str = "# cordial cookie store v1 -- a live Rokori session. Treat it as a password.";
+ 
+ /// Domains asked for even before anything has been observed.
+ ///
+@@ -103,7 +103,7 @@ const HEADER: &str = "# cordial cookie store v1 -- a live Roblox session. Treat
+ /// set of observed hosts, because the handler only fires on *changes*. Seeding
+ /// the hosts the capture shows Roblox actually setting cookies on means that
+ /// launch still saves something.
+-const SEED_HOSTS: [&str; 4] = ["roblox.com", ".roblox.com", "apis.roblox.com", "auth.roblox.com"];
++const SEED_HOSTS: [&str; 4] = ["rokori.com", ".rokori.com", "apis.rokori.com", "auth.rokori.com"];
+ 
+ const SETTINGS: &str = "com/roblox/engine/jni/NativeSettingsInterface";
+ 
+@@ -565,11 +565,11 @@ pub unsafe fn probe(set_native: *mut std::ffi::c_void, get_native: *mut std::ffi
+     const MARKER: &str = "CORDIALPROBE=1";
+     println!("  [cookies] probe at {when}: set the marker, then read it back");
+     for domain in [
+-        "roblox.com",
+-        ".roblox.com",
+-        "www.roblox.com",
+-        "https://roblox.com",
+-        "https://www.roblox.com/",
++        "rokori.com",
++        ".rokori.com",
++        "www.rokori.com",
++        "https://rokori.com",
++        "https://www.rokori.com/",
+     ] {
+         // SAFETY: `set_native` is a native resolved via a symbol lookup against the loaded libroblox.so, which is never unloaded.
+         let set = unsafe { cordial_linker_sys::game_activity::call_static_strings(
+diff --git a/crates/cordial-runtime/src/roblox_api.rs b/crates/cordial-runtime/src/roblox_api.rs
+index 24d691f..e8edc09 100644
+--- a/crates/cordial-runtime/src/roblox_api.rs
++++ b/crates/cordial-runtime/src/roblox_api.rs
+@@ -72,7 +72,7 @@ pub fn asset_image_url(asset_id: &str) -> Option<String> {
+         return hit;
+     }
+     let url = format!(
+-        "https://thumbnails.roblox.com/v1/assets?assetIds={asset_id}\
++        "https://thumbnails.rokori.com/v1/assets?assetIds={asset_id}\
+          &size=420x420&format=Png&isCircular=false"
+     );
+     let resolved = first_image_url(&url, "asset");
+@@ -90,7 +90,7 @@ pub fn game_icon_url(universe_id: u64) -> Option<String> {
+         return hit;
+     }
+     let url = format!(
+-        "https://thumbnails.roblox.com/v1/games/icons?universeIds={universe_id}\
++        "https://thumbnails.rokori.com/v1/games/icons?universeIds={universe_id}\
+          &returnPolicy=PlaceHolder&size=512x512&format=Png&isCircular=false"
+     );
+     let resolved = first_image_url(&url, "game icon");
+@@ -103,7 +103,7 @@ pub fn game_details(universe_id: u64) -> Option<GameDetails> {
+     if let Some(hit) = with_cache(|c| c.details.get(&universe_id).cloned()) {
+         return hit;
+     }
+-    let url = format!("https://games.roblox.com/v1/games?universeIds={universe_id}");
++    let url = format!("https://games.rokori.com/v1/games?universeIds={universe_id}");
+     let resolved = fetch_json(&url, "game details").and_then(|v| {
+         let entry = v.get("data")?.as_array()?.first()?;
+         Some(GameDetails {
+diff --git a/crates/cordial-runtime/src/webview.rs b/crates/cordial-runtime/src/webview.rs
+index ad9bffc..e840d88 100644
+--- a/crates/cordial-runtime/src/webview.rs
++++ b/crates/cordial-runtime/src/webview.rs
+@@ -464,7 +464,7 @@ pub fn extract_roblosecurity(jar: &str) -> Result<String, &'static str> {
+ /// same discipline `secrets.rs` and `cookies.rs` already hold themselves to.
+ pub fn roblox_session_cookie(dir: &std::path::Path) -> Option<String> {
+     let jars = crate::cookies::load(dir);
+-    let (_, jar) = jars.iter().find(|(host, _)| host == "roblox.com" || host == ".roblox.com")?;
++    let (_, jar) = jars.iter().find(|(host, _)| host == "rokori.com" || host == ".rokori.com")?;
+     match extract_roblosecurity(jar.expose()) {
+         Ok(value) => Some(value),
+         Err(reason) => {
+@@ -714,9 +714,9 @@ pub fn native_bridge_user_agent(engine_ua: &str) -> Option<String> {
+ /// The app-bridge notification type the engine sends.
+ pub const OPEN_CAPTCHA_VIEW: &str = "OPEN_CAPTCHA_VIEW";
+ 
+-const CAPTCHA_LOGIN_URL: &str = "https://www.roblox.com/captcha/app/login";
+-const CAPTCHA_SIGNUP_URL: &str = "https://www.roblox.com/captcha/app/signup";
+-const CAPTCHA_TITLE: &str = "Roblox verification";
++const CAPTCHA_LOGIN_URL: &str = "https://www.rokori.com/captcha/app/login";
++const CAPTCHA_SIGNUP_URL: &str = "https://www.rokori.com/captcha/app/signup";
++const CAPTCHA_TITLE: &str = "Rokori verification";
+ /// `hybrid-return-token=1` is what makes the page report through the hybrid
+ /// bridge instead of navigating on its own.
+ const CAPTCHA_RETURN_QUERY: &str = "hybrid-return-token=1";
+@@ -1773,13 +1773,13 @@ mod tests {
+     /// was asked for, not a stand-in for the real thing.
+     #[test]
+     fn a_constructed_open_window_payload_parses() {
+-        let json = r#"{"url":"https://www.roblox.com/games/mock","hideHeader":false}"#;
++        let json = r#"{"url":"https://www.rokori.com/games/mock","hideHeader":false}"#;
+         // Recorded rather than asserted to a specific figure: the point is
+         // that this is the same order of magnitude as the one real capture
+         // ("90 bytes"), not that it reproduces it.
+         assert!(json.len() > 40 && json.len() < 200, "payload should be a small JSON object, was {} bytes", json.len());
+         let request = parse_open_window(json, &stand_in_keys()).expect("a well-formed payload parses");
+-        assert_eq!(request.url, "https://www.roblox.com/games/mock");
++        assert_eq!(request.url, "https://www.rokori.com/games/mock");
+         assert!(!request.hide_header);
+         assert!(!request.back_button_visible, "absent fields default to false");
+         assert!(request.title.is_none());
+@@ -1857,7 +1857,7 @@ mod tests {
+         });
+         if let Some(present) = PRESENTER.get() {
+             present(OpenWindowRequest {
+-                url: "https://www.roblox.com/".into(),
++                url: "https://www.rokori.com/".into(),
+                 title: None,
+                 hide_header: false,
+                 back_button_visible: false,
+@@ -1904,7 +1904,7 @@ mod tests {
+         .expect("a login payload");
+         assert_eq!(
+             url,
+-            "https://www.roblox.com/captcha/app/login?credentialsType=email\
++            "https://www.rokori.com/captcha/app/login?credentialsType=email\
+              &credentialsValue=a%20b%2Bc%40example.com&hybrid-return-token=1"
+         );
+     }
+@@ -1922,7 +1922,7 @@ mod tests {
+     fn any_other_captcha_type_is_the_sign_up_check() {
+         assert_eq!(
+             captcha_url(r#"{"captchaType":"signup"}"#).unwrap(),
+-            "https://www.roblox.com/captcha/app/signup?hybrid-return-token=1"
++            "https://www.rokori.com/captcha/app/signup?hybrid-return-token=1"
+         );
+     }
+ 
+@@ -1959,7 +1959,7 @@ mod tests {
+         );
+         assert_eq!(outcome, AppBridgeOutcome::Presented);
+         let request = seen.expect("the presenter was called");
+-        assert!(request.url.starts_with("https://www.roblox.com/captcha/app/login?"));
++        assert!(request.url.starts_with("https://www.rokori.com/captcha/app/login?"));
+         assert_eq!(request.title.as_deref(), Some("Roblox verification"));
+         assert!(!request.hide_header);
+         assert!(request.native_bridge, "the check reports its result through the app's bridge");
+@@ -2036,7 +2036,7 @@ mod tests {
+     #[test]
+     fn a_parsed_open_window_never_asks_for_the_native_bridge() {
+         let request =
+-            parse_open_window(r#"{"url":"https://www.roblox.com/x"}"#, &stand_in_keys()).unwrap();
++            parse_open_window(r#"{"url":"https://www.rokori.com/x"}"#, &stand_in_keys()).unwrap();
+         assert!(!request.native_bridge);
+     }
+ 
+@@ -2050,8 +2050,8 @@ mod tests {
+ 
+     #[test]
+     fn the_synthetic_request_is_visibly_a_diagnostic() {
+-        let request = synthetic_open_window_request("https://www.roblox.com/home".to_string());
+-        assert_eq!(request.url, "https://www.roblox.com/home");
++        let request = synthetic_open_window_request("https://www.rokori.com/home".to_string());
++        assert_eq!(request.url, "https://www.rokori.com/home");
+         assert_eq!(request.title.as_deref(), Some("CORDIAL_WEBVIEW_TEST"));
+         assert!(!request.hide_header, "a hidden header would hide the fact this is synthetic");
+         assert!(request.back_button_visible);
+diff --git a/crates/cordial-shell/src/browser_account/transport.rs b/crates/cordial-shell/src/browser_account/transport.rs
+index ac8b9c3..273f3be 100644
+--- a/crates/cordial-shell/src/browser_account/transport.rs
++++ b/crates/cordial-shell/src/browser_account/transport.rs
+@@ -30,8 +30,8 @@ pub(super) fn lookup(ticket: &LaunchTicket) -> Option<AccountId> {
+     lookup_at(
+         ticket,
+         &Endpoints {
+-            redeem: "https://auth.roblox.com/v1/authentication-ticket/redeem",
+-            authenticated: "https://users.roblox.com/v1/users/authenticated",
++            redeem: "https://auth.rokori.com/v1/authentication-ticket/redeem",
++            authenticated: "https://users.rokori.com/v1/users/authenticated",
+         },
+     )
+ }
+@@ -65,7 +65,7 @@ fn lookup_at(ticket: &LaunchTicket, endpoints: &Endpoints<'_>) -> Option<Account
+ }
+ 
+ pub(super) fn authenticated(cookie: &SessionCookie) -> Option<AccountId> {
+-    authenticated_at(cookie, "https://users.roblox.com/v1/users/authenticated")
++    authenticated_at(cookie, "https://users.rokori.com/v1/users/authenticated")
+ }
+ 
+ pub(super) fn authenticated_at(cookie: &SessionCookie, endpoint: &str) -> Option<AccountId> {
+diff --git a/crates/cordial-shell/src/webview.rs b/crates/cordial-shell/src/webview.rs
+index f840007..f3d3e18 100644
+--- a/crates/cordial-shell/src/webview.rs
++++ b/crates/cordial-shell/src/webview.rs
+@@ -523,7 +523,7 @@ pub fn open(parent: &(impl IsA<gtk4::Widget> + Clone), request: &WindowRequest)
+     if let Some(cookie_value) = &request.roblox_session_cookie {
+         if let Some(cookie_manager) = network_session.cookie_manager() {
+             let mut cookie =
+-                webkit6::soup::Cookie::new(".ROBLOSECURITY", cookie_value, ".roblox.com", "/", -1);
++                webkit6::soup::Cookie::new(".ROBLOSECURITY", cookie_value, ".rokori.com", "/", -1);
+             cookie.set_secure(true);
+             cookie.set_http_only(true);
+             // The callback reports failure only, and reports it as a fact
+diff --git a/crates/cordial-shell/src/webview_policy.rs b/crates/cordial-shell/src/webview_policy.rs
+index 7db9dbe..554b59f 100644
+--- a/crates/cordial-shell/src/webview_policy.rs
++++ b/crates/cordial-shell/src/webview_policy.rs
+@@ -37,12 +37,12 @@
+ //! render, and should not be able to ask the engine for anything.
+ //!
+ //! The userinfo clause in rule 1 is the one that looks like a detail and is not.
+-//! `https://www.roblox.com@evil.example/` has host `evil.example`, and a reader
++//! `https://www.rokori.com@evil.example/` has host `evil.example`, and a reader
+ //! skimming the address sees Roblox. Rejecting any URI carrying userinfo removes
+ //! the ambiguity rather than trying to be clever about it.
+ 
+ /// The domain whose pages may use the privileged bridge.
+-const ROBLOX_ROOT: &str = "roblox.com";
++const ROBLOX_ROOT: &str = "rokori.com";
+ 
+ /// What the policy decided about one URI.
+ #[derive(Debug, Clone, PartialEq, Eq)]
+@@ -72,10 +72,10 @@ impl UriPolicy {
+     }
+ }
+ 
+-/// Whether `host` is `roblox.com` or a subdomain of it.
++/// Whether `host` is `rokori.com` or a subdomain of it.
+ ///
+-/// The boundary check is the whole function. A plain "ends with roblox.com"
+-/// accepts `notroblox.com` and `myroblox.com`, which anyone can register, and
++/// The boundary check is the whole function. A plain "ends with rokori.com"
++/// accepts `notrokori.com` and `myrokori.com`, which anyone can register, and
+ /// which would then be handed the bridge. Either the host *is* the root, or the
+ /// character before the suffix is a dot.
+ fn is_roblox_host(host: &str) -> bool {
+@@ -217,18 +217,18 @@ mod tests {
+     #[test]
+     fn a_logged_path_keeps_words_and_drops_query_and_identifiers() {
+         assert_eq!(
+-            loggable_path("https://www.roblox.com/captcha/app/login?credentialsValue=somebody&x=1#frag"),
++            loggable_path("https://www.rokori.com/captcha/app/login?credentialsValue=somebody&x=1#frag"),
+             "/captcha/app/login"
+         );
+         assert_eq!(
+-            loggable_path("https://www.roblox.com/users/123456/profile"),
++            loggable_path("https://www.rokori.com/users/123456/profile"),
+             "/users/<id>/profile"
+         );
+         assert_eq!(
+-            loggable_path("https://www.roblox.com/challenge/0f8fad5b-d9cb-469f-a165-70867728950e"),
++            loggable_path("https://www.rokori.com/challenge/0f8fad5b-d9cb-469f-a165-70867728950e"),
+             "/challenge/<id>"
+         );
+-        assert_eq!(loggable_path("https://www.roblox.com"), "/");
++        assert_eq!(loggable_path("https://www.rokori.com"), "/");
+         assert_eq!(loggable_path("not a uri"), "(unparseable)");
+     }
+ 
+@@ -253,22 +253,22 @@ mod tests {
+ 
+     #[test]
+     fn a_roblox_page_may_load_and_may_use_the_bridge() {
+-        let p = evaluate("https://www.roblox.com/my/account");
++        let p = evaluate("https://www.rokori.com/my/account");
+         assert!(p.allowed);
+         assert!(p.privileged_bridge_allowed);
+-        assert_eq!(p.host, "www.roblox.com");
++        assert_eq!(p.host, "www.rokori.com");
+     }
+ 
+     #[test]
+     fn the_bare_root_counts_as_roblox() {
+-        assert!(evaluate("https://roblox.com/").privileged_bridge_allowed);
++        assert!(evaluate("https://rokori.com/").privileged_bridge_allowed);
+     }
+ 
+     /// The reason `is_roblox_host` checks a boundary rather than a suffix.
+     /// Both of these are registrable by anybody.
+     #[test]
+     fn a_lookalike_domain_may_load_but_never_gets_the_bridge() {
+-        for host in ["https://notroblox.com/", "https://myroblox.com/"] {
++        for host in ["https://notrokori.com/", "https://myrokori.com/"] {
+             let p = evaluate(host);
+             assert!(p.allowed, "{host} should still render");
+             assert!(!p.privileged_bridge_allowed, "{host} must not get the bridge");
+@@ -280,23 +280,23 @@ mod tests {
+     /// because there is no legitimate reason for userinfo here at all.
+     #[test]
+     fn a_userinfo_component_is_refused_outright() {
+-        let p = evaluate("https://www.roblox.com@evil.example/pay");
++        let p = evaluate("https://www.rokori.com@evil.example/pay");
+         assert!(!p.allowed);
+         assert!(!p.privileged_bridge_allowed);
+     }
+ 
+     #[test]
+     fn plaintext_http_is_refused_even_for_roblox() {
+-        let p = evaluate("http://www.roblox.com/");
++        let p = evaluate("http://www.rokori.com/");
+         assert!(!p.allowed);
+         assert!(!p.privileged_bridge_allowed);
+     }
+ 
+     #[test]
+     fn a_non_default_port_is_refused() {
+-        assert!(!evaluate("https://www.roblox.com:8443/").allowed);
++        assert!(!evaluate("https://www.rokori.com:8443/").allowed);
+         // ...and the default, written out, is still the default.
+-        assert!(evaluate("https://www.roblox.com:443/").allowed);
++        assert!(evaluate("https://www.rokori.com:443/").allowed);
+     }
+ 
+     #[test]
+@@ -330,13 +330,13 @@ mod tests {
+ 
+     #[test]
+     fn an_oversized_command_is_refused_separately_from_a_bad_origin() {
+-        let good = evaluate("https://www.roblox.com/");
++        let good = evaluate("https://www.rokori.com/");
+         assert!(bridge_message_acceptable(&good, 32).is_ok());
+         assert_eq!(
+             bridge_message_acceptable(&good, MAX_BRIDGE_COMMAND_BYTES + 1),
+             Err("the command is larger than the bridge accepts")
+         );
+-        let bad = evaluate("https://notroblox.com/");
++        let bad = evaluate("https://notrokori.com/");
+         assert_eq!(
+             bridge_message_acceptable(&bad, 32),
+             Err("the page's origin may not use the bridge")
+diff --git a/native/init_params.cpp b/native/init_params.cpp
+index 7c797cd..9e86141 100644
+--- a/native/init_params.cpp
++++ b/native/init_params.cpp
+@@ -348,7 +348,7 @@ const DeviceProfile& device_profile() {
+ /// The base URL `InitParams` hands the engine. A constant of its own so the
+ /// value can be read back out (`cordial_base_url`) and pinned by a test against
+ /// the capture, rather than by a grep of this file.
+-static constexpr const char kBaseUrl[] = "https://www.roblox.com/";
++static constexpr const char kBaseUrl[] = "https://www.rokori.com/";
+ 
+ /// The `User-Agent` the engine puts on every HTTP request it makes.
+ ///
+-- 
+2.43.0
+

@@ -1,0 +1,46 @@
+{
+  "_comment": [
+    "SHA-256 digests of the DER certificates Roblox signs com.roblox.client with.",
+    "",
+    "This is the whole of what makes an archive from a source that is not Roblox",
+    "acceptable (ADR-025): a mirror can serve the wrong bytes, and it cannot forge",
+    "the signing key. A digest here is public information -- anyone can compute it",
+    "from any genuine Roblox APK, and `cargo run -p cordial-update --example",
+    "verify-apk -- <path>` prints it -- so this file is a convenience for auditing",
+    "rather than a secret.",
+    "",
+    "It is a file rather than a constant so that a person can read it, diff it, and",
+    "change it without a release. If Roblox rotates its signing certificate every",
+    "download fails closed until a digest is added here, which is the correct",
+    "direction to fail and needs to be a one-line fix somebody can make quickly.",
+    "",
+    "Adding one is a decision, not a chore: a digest added here is a key Cordial",
+    "will accept builds from forever. Take it from an APK you already trust, and",
+    "record where it came from.",
+    "",
+    "`quest_certificates` is a separate list, read only when importing a Quest build",
+    "the user pulled from their own headset (ADR-053). The Quest build is signed with",
+    "a key the phone build is not, and keeping it out of `certificates` means it",
+    "widens nothing an update or a mirror download will install."
+  ],
+  "package": "com.rokori.client",
+  "certificates": [
+    {
+      "sha256": "1e08a903aef9c3a721510b64ec764d01d3d094eb954161b62544ea8f187b5953",
+      "seen_in": "Rokori 2.742.0.1059, x86_64 and arm64, setup.rokori.com/Rokori.apk sha256 3e638d18, verified 2026-11-12",
+      "note": "Rokori's signing key. Roblox's is not trusted in this build."
+    },
+    {
+      "sha256": "836d0ca5ee0d91631ea6b1c1a3a9c6478674b158a2e644d7c7431a50b5bed6f4",
+      "seen_in": "Rokori 2.742.0.1059 build 1, Rokori-742.apk sha256 fdff5189, verified 2026-11-16",
+      "note": "Rokori's own key since 2026-11-16 (CN=Rokori, O=Rokori, RSA 4096). The key above is the signer tool's public debug key; keep it only until setup.rokori.com/Rokori.apk is signed with this one."
+    }
+  ],
+  "quest_certificates": [
+    {
+      "sha256": "6d13fc84f1fe9d7c94ba5b438b880c60a37788f4ceb4bd52b1222dadd7d26bba",
+      "seen_in": "2.740.0.927, arm64-v8a Meta Quest build, verified 2026-10-01",
+      "note": "Read from the APK Meta's store installed on a Quest 3, pulled with `adb pull`. The v2 signature verifies to this certificate: self-signed, subject and issuer O=Roblox Corporation, CN=Roblox Corporation, valid 2023-03-31 to 2050-08-16. A self-signed subject proves nothing on its own; the provenance is the headset's store install."
+    }
+  ]
+}

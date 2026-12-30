@@ -1,0 +1,31 @@
+From 69037ae032d8dc13883d47edb0ce4f7e4edbe9ac Mon Sep 17 00:00:00 2001
+From: Rokori <dev@rokori.invalid>
+Date: Mon, 16 Nov 2026 09:11:02 +1300
+Subject: [PATCH 06/10] Trust Rokori's own signing key
+
+setup.rokori.com/Rokori.apk moves from the signer tool's public debug key (1e08a903) to Rokori's own
+key (836d0ca5, CN=Rokori, O=Rokori, RSA 4096). Both are trusted while the APK changes over; the debug
+key comes out once the new APK is the only one served.
+---
+ packaging/trust/roblox-signing-certificates.json | 5 +++++
+ 1 file changed, 5 insertions(+)
+
+diff --git a/packaging/trust/roblox-signing-certificates.json b/packaging/trust/roblox-signing-certificates.json
+index d0a9336..96ec966 100644
+--- a/packaging/trust/roblox-signing-certificates.json
++++ b/packaging/trust/roblox-signing-certificates.json
+@@ -29,6 +29,11 @@
+       "sha256": "1e08a903aef9c3a721510b64ec764d01d3d094eb954161b62544ea8f187b5953",
+       "seen_in": "Rokori 2.742.0.1059, x86_64 and arm64, setup.rokori.com/Rokori.apk sha256 3e638d18, verified 2026-11-12",
+       "note": "Rokori's signing key. Roblox's is not trusted in this build."
++    },
++    {
++      "sha256": "836d0ca5ee0d91631ea6b1c1a3a9c6478674b158a2e644d7c7431a50b5bed6f4",
++      "seen_in": "Rokori 2.742.0.1059 build 1, Rokori-742.apk sha256 fdff5189, verified 2026-11-16",
++      "note": "Rokori's own key since 2026-11-16 (CN=Rokori, O=Rokori, RSA 4096). The key above is the signer tool's public debug key; keep it only until setup.rokori.com/Rokori.apk is signed with this one."
+     }
+   ],
+   "quest_certificates": [
+-- 
+2.43.0
+

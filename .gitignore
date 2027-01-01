@@ -48,6 +48,10 @@ tools/sober-corpus/data/
 # committed, and the ignores are here rather than in a nested .gitignore so
 # they cannot be removed by deleting that directory's own file.
 #
+# The Koriwitch Switch build directory: cross-toolchain wrappers, compiled
+# objects, static libraries, and the linked koriwitch.nro. All of it is
+# reproducible from the source tree and build.sh.
+koriwitch-build/
 # **The .pem and the .env beside it were untracked and unignored for an hour**
 # after the App was created, which `git add -A` would have committed. The
 # patterns below are deliberately broader than the three exact names, because
